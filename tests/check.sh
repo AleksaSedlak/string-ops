@@ -146,6 +146,17 @@ out="$(ask "Approve plan phone-demo?" "Approve")"; grep -Eq '^> \*\*Status:\*\* 
 [ "$(grep -c 'Status:' "$A/README.md")" = 1 ] && grep -q '^> \*\*Scope:\*\* alpha' "$A/README.md" && pass "approval rewrites one line and keeps the rest" || bad "approve keeps README"
 jq -e '.remoteControlAtStartup == false' "$S/dispatch/worker-settings.json" >/dev/null 2>&1 && pass "workers start with Remote Control off" || bad "worker Remote Control"
 jq -e '.inputNeededNotifEnabled and .agentPushNotifEnabled and (.hooks.PreToolUse[] | select(.matcher == "AskUserQuestion")) and (.hooks.PostToolUse[] | select(.matcher == "AskUserQuestion"))' "$ROOT/.claude/settings.json" >/dev/null 2>&1 && pass "coordinator settings carry pushes and the app hooks" || bad "coordinator app settings"
+# the watcher reports a blocked prompt once, stays quiet while it is unanswered, and reports a new block
+WW="$FIX/ws-watch"; WP="$WW/plans/q-watch"; mkdir -p "$WP/reports" "$WP/.dispatch" "$FIX/wbin"; echo blocked > "$FIX/wstatus"
+printf '#!/usr/bin/env bash\ncase "$1 $2" in\n  "agent get") printf %s "$(cat "$STUB_STATUS")";;\n  "agent read") [ -n "$STUB_QUIET" ] || printf %%s "{\\"result\\":{\\"text\\":\\"Do you want to proceed?\\\\n1. Yes\\"}}";;\nesac\nexit 0\n' \
+  "'{\"result\":{\"agent\":{\"agent_status\":\"%s\"}}}\n'" > "$FIX/wbin/herdr"; chmod +x "$FIX/wbin/herdr"
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" alpha q-watch-alpha herdr wW wW:p1 "$WS/alpha" high claude default q-watch abc1234 > "$WP/.dispatch/workers.tsv"
+wrun() { WORKSPACE_ROOT="$WW" STUB_STATUS="$FIX/wstatus" PATH="$FIX/wbin:$PATH" WORKER_BACKEND=herdr "$S/dispatch/watch.sh" --hook --max-seconds 2 2>&1; echo "exit=$?"; }
+o1="$(wrun)"; o2="$(wrun)"; echo working > "$FIX/wstatus"; wrun >/dev/null; echo blocked > "$FIX/wstatus"; o3="$(wrun)"
+printf '%s' "$o1" | grep -q '^blocked alpha q-watch: Do you want to proceed' && printf '%s' "$o1" | grep -q 'exit=2' && [ "$o2" = "exit=0" ] && printf '%s' "$o3" | grep -q 'exit=2' \
+  && pass "watch.sh reports a blocked prompt once and again only after the worker moved on" || bad "watch.sh blocked dedupe: [$o1] [$o2] [$o3]"
+rm -f "$WP/.dispatch/state/alpha.blocked"; o4="$(STUB_QUIET=1 wrun)"; printf '%s' "$o4" | grep -q 'exit=2' && pass "watch.sh reports a blocked worker whose screen reads empty" || bad "watch.sh empty pane: [$o4]"
+
 cd "$ROOT" || exit 1
 if [ "$KEEP" = 1 ]; then echo "fixture kept at $WS"; else rm -rf "$FIX"; fi
 [ "$fail" = 0 ] && echo "all checks passed" || echo "some checks failed"
