@@ -34,10 +34,30 @@ if printf '%s' "$cmd" | grep -Eq '(^|[;&|]|\s)git(\s+(-C\s+\S+|--no-pager|-c\s+\
 if printf '%s' "$cmd" | grep -Eq '(^|[;&|]|\s)gh\s+(pr\s+(create|merge|close|edit)|release|repo\s+(delete|edit))\b'; then block "gh pr/release/repo mutation"; fi
 if printf '%s' "$cmd" | grep -Eq '(^|[;&|]|\s)((npm|pnpm|yarn|bun)\s+(publish|version)|cargo\s+publish|gem\s+push|twine\s+upload|(poetry|uv|flit|hatch)\s+publish|mvn\s+deploy|gradle\s+publish|dotnet\s+nuget\s+push|mix\s+hex\.publish)\b'; then block "package publish or version bump"; fi
 if printf '%s' "$cmd" | grep -Eq '(^|[;&|]|\s)(gcloud|kubectl|helm|terraform|vercel|firebase|eas)\b'; then block "cloud or deploy tooling"; fi
+# The command with | ; & < > and newlines masked where the shell reads them as text (inside quotes or
+# after a backslash), so a grep pattern such as "a\|b" is not taken for a pipe. Same length and every
+# other character kept, so the argument checks below still see the real arguments. Unbalanced quotes
+# print nothing, and the command is left to the normal permission checks.
+mask_quoted() {
+  local s="$1" out="" q="" c i=0 n=${#1}
+  while [ "$i" -lt "$n" ]; do
+    c="${s:$i:1}"
+    if [ "$q" = "'" ]; then [ "$c" = "'" ] && q=""
+    elif [ "$q" = '"' ] && [ "$c" = '\' ]; then out="$out$c"; i=$((i+1)); c="${s:$i:1}"; case "$c" in '|'|';'|'&'|'<'|'>'|$'\n') c=_;; esac
+    elif [ "$q" = '"' ]; then [ "$c" = '"' ] && q=""
+    elif [ "$c" = '\' ]; then out="$out$c"; i=$((i+1)); c="${s:$i:1}"; case "$c" in '|'|';'|'&'|'<'|'>'|$'\n') c=_;; esac
+    elif [ "$c" = "'" ] || [ "$c" = '"' ]; then q="$c"
+    fi
+    if [ -n "$q" ] && [ "$c" != "$q" ]; then case "$c" in '|'|';'|'&'|'<'|'>'|$'\n') c=_;; esac; fi
+    out="$out$c"; i=$((i+1))
+  done
+  [ -z "$q" ] && printf '%s' "$out"
+}
 # Read-only commands are allowed outright, so a user-level ask rule (for example on cat) cannot stall
 # the worker. Every segment must start with a read-only utility, there must be no redirection, and no
 # path may look like a credential. Anything else falls through to the normal permission checks.
-if ! printf '%s' "$cmd" | grep -Eq '[<>]|\$\(|`' \
+bare="$(mask_quoted "$cmd")"
+if [ -n "$bare" ] && ! printf '%s' "$bare" | grep -Eq '[<>]' && ! printf '%s' "$cmd" | grep -Eq '\$\(|`' \
    && ! printf '%s' "$cmd" | grep -Eiq '(^|[^a-z])env([^a-z]|$)|\.npmrc|\.secrets|\.pem\b|\.key\b|credential|token|password' ; then
   ok=1
   while IFS= read -r seg; do
@@ -47,7 +67,7 @@ if ! printf '%s' "$cmd" | grep -Eq '[<>]|\$\(|`' \
     # a read-only utility with an argument that writes or deletes is not read-only: find -delete/-exec,
     # sort -o, sed -i or a w command, git branch -D/-m (the block list above catches the other git forms)
     if printf '%s' "$seg" | grep -Eq '^find .*(-delete|-exec|-execdir|-ok|-okdir|-fprint|-fprint0|-fprintf|-fls)( |$)|^sort .*(-o( |$)|--output)|^sed -n .*(-i|--in-place|(^|[0-9$/,;{[:space:]"'"'"'])w[[:space:]])|^git branch .*(-[dDmM]|--delete|--move)( |$)'; then ok=0; break; fi
-  done < <(printf '%s\n' "$cmd" | tr '\n' ';' | sed -E 's/&&|\|\||\|/;/g' | tr ';' '\n'; echo)
+  done < <(printf '%s\n' "$bare" | tr '\n' ';' | sed -E 's/&&|\|\||\|/;/g' | tr ';' '\n'; echo)
   if [ "$ok" = 1 ]; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"read-only command allowed by the workstream guard"}}'
     exit 0
