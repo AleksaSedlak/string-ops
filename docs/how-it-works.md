@@ -80,7 +80,7 @@ Waves go contract owners first, consumers once wave 1 has real endpoints and typ
 
 ### 4. Wait
 
-The coordinator ends its turn. A hook watches the live workers and wakes the session with one line when the first one settles: `done`, `blocked` or `stopped`, with repo and plan.
+The coordinator ends its turn. A hook watches the live workers and wakes the session with one line when the first one settles: `done`, `blocked` or `stopped`, with repo and plan. A blocked worker is reported once per prompt; while that prompt waits unanswered the hook stays quiet instead of waking the session again after every turn.
 
 - A **blocked** worker gets its answer through the inbox. A question only you can answer is put to you with a multiple-choice question, which the Claude app delivers as a notification; news that needs no answer (a wave done, a review with gaps) comes as a one-line notification.
 - A **stopped** worker goes up the recovery ladder: look at its pane, steer, ask you, interrupt and redirect, relaunch, and as a last resort fail it with a stub report.

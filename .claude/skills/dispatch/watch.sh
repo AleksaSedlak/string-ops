@@ -9,12 +9,15 @@
 #   done      <repo> <plan>: report written
 #   blocked   <repo> <plan>: <what the pane shows>
 #   stopped   <repo> <plan>: worker idle or gone with no report
+# A blocked worker is reported once per prompt: while the same prompt is still on screen it counts as
+# waiting, not settled, so ending a turn does not wake the coordinator with the same line again.
 #
 # --hook: run as the coordinator's Stop hook (asyncRewake). Exits 0 silently when nothing is live or
 #   another watcher already runs; exits 2 with the line on stderr when something needs the model.
 # Without --hook: prints the line to stdout and exits 0, for use inside a skill.
 #
-# Reads only. Never sends input to a worker.
+# Never sends input to a worker. Writes only its lock and a <repo>.blocked marker in the plan's
+# .dispatch/state/ folder holding the last prompt it reported.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/backend.sh"
 HOOK=0; MAX=21600
@@ -50,9 +53,14 @@ while [ "$waited" -le "$MAX" ]; do
   while IFS=$'\t' read -r plan repo name id pane stamp; do
     [ -n "$name" ] || continue
     st="$(be_status "$name" "$pane" "$PLANS/$plan/.dispatch/state/$repo")"
+    seen="$PLANS/$plan/.dispatch/state/$repo.blocked"
+    [ "$st" = blocked ] || rm -f "$seen"
     case "$st" in
       working) continue;;
-      blocked) say "blocked $repo $plan: $(pane_tail "$name" "$pane")";;
+      blocked) tail="$(pane_tail "$name" "$pane")"
+         [ -f "$seen" ] && [ "$(cat "$seen")" = "$tail" ] && continue
+         mkdir -p "$(dirname "$seen")" && printf '%s' "$tail" > "$seen"
+         say "blocked $repo $plan: $tail";;
       *) if report_is_fresh "$PLANS/$plan/reports/$repo.md" "$stamp"; then say "done $repo $plan: report at plans/$plan/reports/$repo.md"
          else say "stopped $repo $plan: worker $st with no report; read its pane"; fi;;
     esac
