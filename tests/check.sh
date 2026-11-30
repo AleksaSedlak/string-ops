@@ -55,6 +55,15 @@ for c in 'find . -name "*.log" -delete' 'find src -name x -exec rm {} \;' 'sort 
   out="$(printf '{"tool_input":{"command":%s}}' "$(printf '%s' "$c" | jq -Rs .)" | "$S/dispatch/guard.sh" 2>/dev/null)"
   printf '%s' "$out" | grep -q '"allow"' && bad "guard waved through a writer: $c" || pass "guard does not pre-approve: $c"
 done
+# a | ; & < > inside quotes or after a backslash is text, not shell syntax: a grep alternation must not
+# stop a read-only command from being allowed, and quoting must not hide a real second command
+gj() { printf '{"tool_input":{"command":%s}}' "$(printf '%s' "$1" | jq -Rs .)" | "$S/dispatch/guard.sh" 2>/dev/null; }
+for c in 'grep -n "metrics\|unit" CONTRACT.md | head -20; cat NOTES.md' "grep -n 'a\|b' CONTRACT.md" 'grep "a>b" file' 'grep a\|b file'; do
+  gj "$c" | grep -q '"allow"' && pass "guard allows a read-only command with quoted syntax: $c" || bad "guard quoted read-only: $c"
+done
+for c in "echo \"it's\"; rm -rf x; echo 'y'" "grep 'a\|b' f; rm x" "sed -n '1,5w /tmp/x' f" 'echo "$(rm x)"' "grep 'x' f > out" "echo 'unbalanced; rm x" 'cat "a;b" ; touch z' "find . -name 'a|b' -delete"; do
+  gj "$c" | grep -q '"allow"' && bad "guard waved through a quoted writer: $c" || pass "guard does not pre-approve: $c"
+done
 out="$(g "npm test" 2>/dev/null)"; [ -z "$out" ] && pass "guard passes other commands through" || bad "guard pass-through"
 WORKSTREAM_ALLOW_MERGE=staging g "git merge --no-edit origin/staging" >/dev/null 2>&1; [ $? = 0 ] && pass "guard allows the catch-up merge only with the env set" || bad "guard catch-up merge"
 

@@ -134,7 +134,7 @@ Two layers, both in `.claude/skills/dispatch/`:
 - Pull request mutations, package publishing, cloud and deploy tooling.
 - Reading credential files through the shell: env files, `.npmrc`, `.secrets/`, key files. `.env.example` stays readable. Claude Code's own deny rules cover the Read tool; this covers `cat` and friends.
 
-Plainly read-only commands go through without a prompt. A read-only utility given a writing argument (`find -delete`, `find -exec`, `sort -o`, `sed -i`, a `w` command) does not.
+Plainly read-only commands go through without a prompt. A read-only utility given a writing argument (`find -delete`, `find -exec`, `sort -o`, `sed -i`, a `w` command) does not. A `|`, `;`, `&`, `<` or `>` inside quotes or after a backslash, such as the alternation in `grep "a\|b"`, is read as text, so it neither blocks a read-only command nor hides a second one.
 
 **The protocol** (`WORKER-RULES.md`) is the single owner of how a worker behaves: scope, git, reading, inbox, report format. It is copied into every plan folder and the worker reads it first. Task files and the worker's prompt point at it instead of restating it.
 
